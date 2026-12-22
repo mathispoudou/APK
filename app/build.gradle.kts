@@ -69,4 +69,6 @@ dependencies {
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
+    // ML Kit Text Recognition (latin embarqué)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }
