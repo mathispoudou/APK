@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -36,6 +37,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -139,16 +141,48 @@ fun ScannerTab(onAddCard: (CardEntity) -> Unit) {
         if (!hasCameraPermission) launcher.launch(Manifest.permission.CAMERA)
     }
 
+    var autoScanEnabled by remember { mutableStateOf(true) }
+    var autoAddEnabled by remember { mutableStateOf(false) }
+    var lastDetectedTitle by remember { mutableStateOf("En attente d'une carte...") }
+    var isLookupRunning by remember { mutableStateOf(false) }
+
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<CardEntity>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
 
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) {
+        onDispose { analysisExecutor.shutdown() }
+    }
+
+    val analyzer = remember(autoScanEnabled, isLookupRunning, autoAddEnabled) {
+        CardTextAnalyzer(
+            isEnabled = { autoScanEnabled && !isLookupRunning },
+            cooldownMs = 5000L,
+            minIntervalMs = 1500L
+        ) { rawTitle, _ ->
+            scope.launch {
+                isLookupRunning = true
+                isLoading = true
+                lastDetectedTitle = rawTitle
+                searchQuery = rawTitle
+                val results = ScryfallClient.searchCards(rawTitle)
+                searchResults = results
+                if (autoAddEnabled && results.isNotEmpty()) {
+                    onAddCard(results.first())
+                }
+                isLoading = false
+                isLookupRunning = false
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Zone caméra CameraX avec cadre de visée
+        // Zone caméra CameraX + ImageAnalysis ML Kit
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(250.dp)
                 .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
@@ -162,12 +196,17 @@ fun ScannerTab(onAddCard: (CardEntity) -> Unit) {
                             val preview = Preview.Builder().build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
                             }
+                            val imageAnalysis = ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
+                                .also { it.setAnalyzer(analysisExecutor, analyzer) }
                             try {
                                 cameraProvider.unbindAll()
                                 cameraProvider.bindToLifecycle(
                                     lifecycleOwner,
                                     CameraSelector.DEFAULT_BACK_CAMERA,
-                                    preview
+                                    preview,
+                                    imageAnalysis
                                 )
                             } catch (_: Exception) {}
                         }, ContextCompat.getMainExecutor(ctx))
@@ -175,13 +214,25 @@ fun ScannerTab(onAddCard: (CardEntity) -> Unit) {
                     },
                     modifier = Modifier.fillMaxSize()
                 )
-                // Cadre de guidage
+                // Cadre de guidage carte + zone titre en haut
                 Surface(
                     modifier = Modifier.size(width = 160.dp, height = 220.dp),
                     color = Color.Transparent,
                     border = BorderStroke(2.dp, Color(0xFF90CAF9)),
                     shape = RoundedCornerShape(10.dp)
-                ) {}
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .padding(4.dp),
+                            color = Color(0x3390CAF9),
+                            border = BorderStroke(1.dp, Color(0xFF90CAF9)),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {}
+                    }
+                }
             } else {
                 Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
                     Text("Autoriser la caméra")
@@ -189,8 +240,32 @@ fun ScannerTab(onAddCard: (CardEntity) -> Unit) {
             }
         }
 
-        // Barre de recherche rapide Scryfall FR
         Column(modifier = Modifier.padding(12.dp)) {
+            // Contrôles scan auto & anti-doublon
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = autoScanEnabled,
+                    onClick = { autoScanEnabled = !autoScanEnabled },
+                    label = { Text("Scan auto") }
+                )
+                FilterChip(
+                    selected = autoAddEnabled,
+                    onClick = { autoAddEnabled = !autoAddEnabled },
+                    label = { Text("Ajout auto") }
+                )
+            }
+
+            Text(
+                text = "Dernier titre lu : $lastDetectedTitle",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
+            // Barre de recherche rapide / secours manuel
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -234,174 +309,4 @@ fun ScannerTab(onAddCard: (CardEntity) -> Unit) {
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Text(
-                                    "Prix estimé : ${String.format(Locale.FRANCE, "%.2f €", card.priceEur)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            FilledTonalIconButton(onClick = { onAddCard(card) }) {
-                                Icon(Icons.Default.Add, contentDescription = "Ajouter")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun CollectionTab(
-    cards: List<CardEntity>,
-    onIncrement: (CardEntity) -> Unit,
-    onDecrement: (CardEntity) -> Unit
-) {
-    var nameFilter by remember { mutableStateOf("") }
-    var colorFilter by remember { mutableStateOf("Toutes") }
-    var typeFilter by remember { mutableStateOf("Tous") }
-
-    val colorOptions = listOf("Toutes", "W", "U", "B", "R", "G", "C")
-    val typeOptions = listOf("Tous", "Créature", "Éphémère", "Rituel", "Enchantement", "Artefact", "Planeswalker", "Terrain")
-
-    val filtered = cards.filter { c ->
-        val matchName = nameFilter.isBlank() || c.name.contains(nameFilter, ignoreCase = true)
-        val matchColor = colorFilter == "Toutes" || c.colors.contains(colorFilter)
-        val matchType = typeFilter == "Tous" || c.mainType == typeFilter
-        matchName && matchColor && matchType
-    }
-
-    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-        OutlinedTextField(
-            value = nameFilter,
-            onValueChange = { nameFilter = it },
-            label = { Text("Filtrer par nom...") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            colorOptions.forEach { col ->
-                FilterChip(
-                    selected = colorFilter == col,
-                    onClick = { colorFilter = col },
-                    label = { Text(col) }
-                )
-            }
-        }
-
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            typeOptions.forEach { t ->
-                FilterChip(
-                    selected = typeFilter == t,
-                    onClick = { typeFilter = t },
-                    label = { Text(t) }
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(filtered, key = { it.id }) { card ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(card.name, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${card.mainType} • ${card.colors} • ${card.setCode}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                "${String.format(Locale.FRANCE, "%.2f €", card.priceEur)} / unité",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onDecrement(card) }) {
-                                Icon(Icons.Default.Remove, contentDescription = "Retirer")
-                            }
-                            Text("${card.quantity}", fontWeight = FontWeight.Bold)
-                            IconButton(onClick = { onIncrement(card) }) {
-                                Icon(Icons.Default.Add, contentDescription = "Ajouter")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun StatsAndCsvTab(cards: List<CardEntity>, onExportCsv: () -> Unit) {
-    val totalCount = cards.sumOf { it.quantity }
-    val totalValue = cards.sumOf { it.priceEur * it.quantity }
-
-    val byType = cards.groupBy { it.mainType }
-        .mapValues { entry -> entry.value.sumOf { it.quantity } }
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Statistiques de la collection", style = MaterialTheme.typography.headlineSmall)
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Total de cartes : $totalCount", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Valeur estimée : ${String.format(Locale.FRANCE, "%.2f €", totalValue)}",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Répartition par type", fontWeight = FontWeight.Bold)
-                if (byType.isEmpty()) {
-                    Text("Aucune carte enregistrée.")
-                } else {
-                    byType.forEach { (type, count) ->
-                        Text("• $type : $count")
-                    }
-                }
-            }
-        }
-
-        Button(
-            onClick = onExportCsv,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = cards.isNotEmpty()
-        ) {
-            Icon(Icons.Default.Share, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Exporter / Partager le CSV")
-        }
-    }
-}
-
-private fun shareCsv(context: android.content.Context, cards: List<CardEntity>) {
-    val header = "Nom;Quantite;Couleurs;CoutMana;CMC;TypePrincipal;LigneType;Rarete;Extension;Numero;ForceEndurance;PrixEUR\n"
-    val body = cards.joinToString("\n") { c ->
-        listOf(
-            c.name, c.quantity, c.colors, c.manaCost, c.cmc,
-            c.mainType, c.typeLine, c.rarity, c.setCode, c.collectorNumber,
-            c.powerToughness, String.format(Locale.US, "%.2f", c.priceEur)
-        ).joinToString(";") { it.toString().replace(";", ",") }
-    }
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/csv"
-        putExtra(Intent.EXTRA_SUBJECT, "Ma Collection MTG (CSV)")
-        putExtra(Intent.EXTRA_TEXT, header + body)
-    }
-    context.startActivity(Intent.createChooser(intent, "Exporter la collection CSV"))
-}
+                                    "Prix estimé : ${String.format(Locale.FRANCE, "%.2f
