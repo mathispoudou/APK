@@ -6,8 +6,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 object ScryfallClient {
+
+    private val priceCache = ConcurrentHashMap<String, Double>()
 
     suspend fun searchCards(query: String): List<CardEntity> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -27,11 +30,16 @@ object ScryfallClient {
     }
 
     private fun fetchFallbackPriceByName(name: String): Double {
+        val key = name.lowercase()
+        priceCache[key]?.let { return it }
+
         return try {
             val encoded = URLEncoder.encode(name, "UTF-8")
             val url = URL("https://api.scryfall.com/cards/named?fuzzy=$encoded")
             val obj = fetchJsonObject(url) ?: return 0.0
-            extractPriceEur(obj.optJSONObject("prices"))
+            val price = extractPriceEur(obj.optJSONObject("prices"))
+            priceCache[key] = price
+            price
         } catch (_: Exception) {
             0.0
         }
@@ -42,7 +50,7 @@ object ScryfallClient {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 8000
-            setRequestProperty("User-Agent", "MTGScannerNative/2.1")
+            setRequestProperty("User-Agent", "MTGScannerNative/2.2")
             setRequestProperty("Accept", "application/json")
         }
         return try {
@@ -100,7 +108,14 @@ object ScryfallClient {
                 }
 
                 val imageUrl = extractImageUrl(obj)
-                val priceEur = extractPriceEur(obj.optJSONObject("prices"))
+                val directPrice = extractPriceEur(obj.optJSONObject("prices"))
+                val priceEur = if (directPrice > 0.0) {
+                    directPrice
+                } else if (englishName.isNotBlank()) {
+                    fetchFallbackPriceByName(englishName)
+                } else {
+                    0.0
+                }
 
                 list.add(
                     CardEntity(
