@@ -21,12 +21,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -363,13 +365,15 @@ fun ScannerTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(220.dp)
-                .background(Color.Black),
-            contentAlignment = Alignment.Center
+                .background(Color.Black)
         ) {
+            val boxWidth = maxWidth
+            val boxHeight = maxHeight
+
             if (hasCameraPermission) {
                 AndroidView(
                     factory = { ctx ->
@@ -399,20 +403,31 @@ fun ScannerTab(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Bandeau guide aligné avec ScanBandConfig
                 Surface(
                     modifier = Modifier
-                        .size(width = 210.dp, height = 160.dp)
+                        .offset(
+                            x = boxWidth * ScanBandConfig.LEFT_RATIO,
+                            y = boxHeight * ScanBandConfig.TOP_RATIO
+                        )
+                        .size(
+                            width = boxWidth * ScanBandConfig.WIDTH_RATIO,
+                            height = boxHeight * ScanBandConfig.HEIGHT_RATIO
+                        )
                         .rotate(if (rotationSupported) 0f else 90f),
-                    color = Color.Transparent,
+                    color = Color(0x2290CAF9),
                     border = BorderStroke(
                         2.dp,
                         if (rotationSupported) Color(0xFF90CAF9) else Color(0xFFFFB74D)
                     ),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(6.dp)
                 ) {}
             } else {
-                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
-                    Text("Autoriser la caméra")
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
+                        Text("Autoriser la caméra")
+                    }
                 }
             }
         }
@@ -420,7 +435,7 @@ fun ScannerTab(
         Column(modifier = Modifier.padding(12.dp)) {
             if (!rotationSupported) {
                 Text(
-                    text = "Rotation logicielle indisponible : guide pivoté, penche la carte selon le cadre.",
+                    text = "Rotation logicielle indisponible : guide pivoté, penche la carte selon le bandeau.",
                     color = Color(0xFFFFB74D),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(bottom = 4.dp)
