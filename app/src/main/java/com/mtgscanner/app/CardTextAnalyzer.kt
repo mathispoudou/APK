@@ -49,7 +49,7 @@ class CardTextAnalyzer(
         lastAnalysisTime = now
         val rotation = imageProxy.imageInfo.rotationDegrees
 
-        val cropResult = cropAndRotateTitleBand(imageProxy)
+        val cropResult = cropAndRotateFrame(imageProxy)
         val bitmapToProcess = cropResult.bitmap
         val inputImage = if (bitmapToProcess != null) {
             InputImage.fromBitmap(bitmapToProcess, 0)
@@ -77,13 +77,13 @@ class CardTextAnalyzer(
 
     private data class CropResult(val bitmap: Bitmap?, val rotationApplied: Boolean)
 
-    private fun cropAndRotateTitleBand(imageProxy: ImageProxy): CropResult {
+    private fun cropAndRotateFrame(imageProxy: ImageProxy): CropResult {
         return try {
             val yuv = imageProxyToNv21(imageProxy) ?: return CropResult(null, false)
             val image = YuvImage(yuv, ImageFormat.NV21, imageProxy.width, imageProxy.height, null)
             val out = ByteArrayOutputStream()
             val fullRect = Rect(0, 0, imageProxy.width, imageProxy.height)
-            image.compressToJpeg(fullRect, 90, out)
+            image.compressToJpeg(fullRect, 85, out)
             val bytes = out.toByteArray()
             val fullBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: return CropResult(null, false)
@@ -102,16 +102,10 @@ class CardTextAnalyzer(
                 fullBitmap.recycle()
             }
 
-            val left = (rotatedBitmap.width * 0.05f).toInt().coerceAtLeast(0)
-            val top = (rotatedBitmap.height * 0.05f).toInt().coerceAtLeast(0)
-            val width = (rotatedBitmap.width * 0.73f).toInt().coerceAtMost(rotatedBitmap.width - left)
-            val height = (rotatedBitmap.height * 0.12f).toInt().coerceAtMost(rotatedBitmap.height - top)
-
-            val cropped = if (width > 10 && height > 10) {
-                Bitmap.createBitmap(rotatedBitmap, left, top, width, height)
-            } else {
-                rotatedBitmap
-            }
+            // Zone large (moitié supérieure) pour tolérer un cadrage approximatif
+            val width = rotatedBitmap.width
+            val height = (rotatedBitmap.height * 0.55f).toInt().coerceAtLeast(1)
+            val cropped = Bitmap.createBitmap(rotatedBitmap, 0, 0, width, height)
             if (cropped != rotatedBitmap) {
                 rotatedBitmap.recycle()
             }
