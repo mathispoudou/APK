@@ -20,16 +20,36 @@ data class CardEntity(
     val name: String,
     val manaCost: String,
     val cmc: Double,
-    val colors: String,       // W, U, B, R, G ou C (Incolore)
-    val typeLine: String,     // Ligne de type complète (FR si dispo)
-    val mainType: String,     // Créature, Éphémère, Rituel, Enchantement, Artefact, Planeswalker, Terrain
-    val rarity: String,       // common, uncommon, rare, mythic
+    val colors: String,
+    val typeLine: String,
+    val mainType: String,
+    val rarity: String,
     val setCode: String,
     val collectorNumber: String,
     val powerToughness: String,
     val oracleText: String,
     val priceEur: Double,
+    val imageUrl: String = "",
+    val addedAt: Long = System.currentTimeMillis(),
     val quantity: Int = 1
+)
+
+@Entity(tableName = "decks")
+data class DeckEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "deck_cards",
+    primaryKeys = ["deckId", "cardId"]
+)
+data class DeckCardEntity(
+    val deckId: Long,
+    val cardId: String,
+    val quantity: Int = 1,
+    val addedOrder: Long = System.currentTimeMillis()
 )
 
 @Dao
@@ -49,11 +69,42 @@ interface CardDao {
     @Delete
     suspend fun delete(card: CardEntity)
 
-    @Query("DELETE FROM cards")
-    suspend fun deleteAll()
+    @Query("SELECT * FROM decks ORDER BY createdAt ASC")
+    fun getAllDecks(): Flow<List<DeckEntity>>
+
+    @Insert
+    suspend fun insertDeck(deck: DeckEntity): Long
+
+    @Query("UPDATE decks SET name = :newName WHERE id = :deckId")
+    suspend fun renameDeck(deckId: Long, newName: String)
+
+    @Query("DELETE FROM decks WHERE id = :deckId")
+    suspend fun deleteDeck(deckId: Long)
+
+    @Query("SELECT * FROM deck_cards ORDER BY addedOrder ASC")
+    fun getAllDeckCards(): Flow<List<DeckCardEntity>>
+
+    @Query("SELECT * FROM deck_cards WHERE deckId = :deckId AND cardId = :cardId LIMIT 1")
+    suspend fun getDeckCard(deckId: Long, cardId: String): DeckCardEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDeckCard(entry: DeckCardEntity)
+
+    @Update
+    suspend fun updateDeckCard(entry: DeckCardEntity)
+
+    @Query("DELETE FROM deck_cards WHERE deckId = :deckId AND cardId = :cardId")
+    suspend fun deleteDeckCard(deckId: Long, cardId: String)
+
+    @Query("DELETE FROM deck_cards WHERE deckId = :deckId")
+    suspend fun deleteAllCardsInDeck(deckId: Long)
 }
 
-@Database(entities = [CardEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [CardEntity::class, DeckEntity::class, DeckCardEntity::class],
+    version = 2,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
 
@@ -67,7 +118,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "mtg_scanner_db"
-                ).build()
+                ).fallbackToDestructiveMigration().build()
                 INSTANCE = instance
                 instance
             }
