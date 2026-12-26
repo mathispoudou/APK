@@ -14,32 +14,53 @@ object ScryfallClient {
         if (trimmed.length < 2) return@withContext emptyList()
 
         val frResults = fetchFromScryfall("$trimmed lang:fr")
-        if (frResults.isNotEmpty()) return@withContext frResults
+        val baseList = if (frResults.isNotEmpty()) frResults else fetchFromScryfall(trimmed)
 
-        fetchFromScryfall(trimmed)
+        baseList.map { card ->
+            if (card.priceEur > 0.0 || card.name.isBlank()) {
+                card
+            } else {
+                val fallbackPrice = fetchFallbackPriceByName(card.name)
+                if (fallbackPrice > 0.0) card.copy(priceEur = fallbackPrice) else card
+            }
+        }
+    }
+
+    private fun fetchFallbackPriceByName(name: String): Double {
+        return try {
+            val encoded = URLEncoder.encode(name, "UTF-8")
+            val url = URL("https://api.scryfall.com/cards/named?fuzzy=$encoded")
+            val obj = fetchJsonObject(url) ?: return 0.0
+            extractPriceEur(obj.optJSONObject("prices"))
+        } catch (_: Exception) {
+            0.0
+        }
+    }
+
+    private fun fetchJsonObject(url: URL): JSONObject? {
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "MTGScannerNative/2.1")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            if (conn.responseCode != 200) return null
+            val response = conn.inputStream.bufferedReader().use { it.readText() }
+            JSONObject(response)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun fetchFromScryfall(rawQuery: String): List<CardEntity> {
         return try {
             val encoded = URLEncoder.encode(rawQuery, "UTF-8")
             val url = URL("https://api.scryfall.com/cards/search?q=$encoded&unique=prints")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", "MTGScannerNative/2.0")
-                setRequestProperty("Accept", "application/json")
-            }
-
-            if (conn.responseCode != 200) {
-                conn.disconnect()
-                return emptyList()
-            }
-
-            val response = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
-
-            val root = JSONObject(response)
+            val root = fetchJsonObject(url) ?: return emptyList()
             val data = root.optJSONArray("data") ?: return emptyList()
             val list = mutableListOf<CardEntity>()
 
@@ -48,8 +69,9 @@ object ScryfallClient {
             for (i in 0 until limit) {
                 val obj = data.getJSONObject(i)
                 val id = obj.optString("id")
+                val englishName = cleanJsonString(obj.optString("name"))
                 val printedName = cleanJsonString(obj.optString("printed_name"))
-                    .ifBlank { cleanJsonString(obj.optString("name")) }
+                    .ifBlank { englishName }
                 val manaCost = cleanJsonString(obj.optString("mana_cost"))
                 val cmc = obj.optDouble("cmc", 0.0)
                 val englishTypeLine = cleanJsonString(obj.optString("type_line"))
