@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
@@ -92,6 +94,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -167,7 +170,7 @@ fun MTGScannerApp(dao: CardDao) {
                                 dao.update(
                                     existing.copy(
                                         quantity = existing.quantity + 1,
-                                        imageUrl = existing.imageUrl.ifBlank { card.imageUrl },
+                                        imageUrl = card.imageUrl.ifBlank { existing.imageUrl },
                                         priceEur = if (card.priceEur > 0.0) card.priceEur else existing.priceEur
                                     )
                                 )
@@ -251,7 +254,7 @@ fun MTGScannerApp(dao: CardDao) {
                     cards = cards,
                     decks = decks,
                     deckCards = deckCards,
-                    onExportCsv = { shareCsv(context, cards) }
+                    onExportCsv = { label, exportedCards -> shareCsv(context, label, exportedCards) }
                 )
             }
         }
@@ -259,6 +262,38 @@ fun MTGScannerApp(dao: CardDao) {
 
     detailCard?.let { card ->
         CardDetailDialog(card = card, onDismiss = { detailCard = null })
+    }
+}
+
+@Composable
+private fun CardArtwork(
+    imageUrl: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val context = LocalContext.current
+    if (imageUrl.isNotBlank()) {
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(imageUrl)
+                .addHeader("User-Agent", "MTGScannerNative/2.1")
+                .crossfade(true)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Image, contentDescription = null)
+            }
+        }
     }
 }
 
@@ -331,7 +366,7 @@ fun ScannerTab(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(230.dp)
+                .height(220.dp)
                 .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
@@ -366,7 +401,7 @@ fun ScannerTab(
                 )
                 Surface(
                     modifier = Modifier
-                        .size(width = 160.dp, height = 210.dp)
+                        .size(width = 210.dp, height = 160.dp)
                         .rotate(if (rotationSupported) 0f else 90f),
                     color = Color.Transparent,
                     border = BorderStroke(
@@ -374,19 +409,7 @@ fun ScannerTab(
                         if (rotationSupported) Color(0xFF90CAF9) else Color(0xFFFFB74D)
                     ),
                     shape = RoundedCornerShape(10.dp)
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(34.dp)
-                                .padding(4.dp),
-                            color = Color(0x3390CAF9),
-                            border = BorderStroke(1.dp, Color(0xFF90CAF9)),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {}
-                    }
-                }
+                ) {}
             } else {
                 Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
                     Text("Autoriser la caméra")
@@ -488,10 +511,9 @@ fun ScannerTab(
                             modifier = Modifier.padding(10.dp).fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AsyncImage(
-                                model = card.imageUrl,
+                            CardArtwork(
+                                imageUrl = card.imageUrl,
                                 contentDescription = card.name,
-                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(width = 56.dp, height = 78.dp)
                                     .clip(RoundedCornerShape(6.dp))
@@ -730,26 +752,13 @@ private fun FolderCard(
             modifier = Modifier.padding(10.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (coverUrl.isNotBlank()) {
-                AsyncImage(
-                    model = coverUrl,
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 56.dp, height = 78.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                )
-            } else {
-                Surface(
-                    modifier = Modifier.size(width = 56.dp, height = 78.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Folder, contentDescription = null)
-                    }
-                }
-            }
+            CardArtwork(
+                imageUrl = coverUrl,
+                contentDescription = title,
+                modifier = Modifier
+                    .size(width = 56.dp, height = 78.dp)
+                    .clip(RoundedCornerShape(6.dp))
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
@@ -911,10 +920,9 @@ private fun CardsListScreen(
                         modifier = Modifier.padding(10.dp).fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AsyncImage(
-                            model = card.imageUrl,
+                        CardArtwork(
+                            imageUrl = card.imageUrl,
                             contentDescription = card.name,
-                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(width = 52.dp, height = 74.dp)
                                 .clip(RoundedCornerShape(6.dp))
@@ -983,15 +991,16 @@ private fun CardDetailDialog(card: CardEntity, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(card.name) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (card.imageUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = card.imageUrl,
-                        contentDescription = card.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().height(210.dp)
-                    )
-                }
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CardArtwork(
+                    imageUrl = card.imageUrl,
+                    contentDescription = card.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().height(220.dp)
+                )
                 Text("Type : ${card.typeLine}")
                 Text("Coût : ${card.manaCost.ifBlank { "-" }} (CMC ${card.cmc})")
                 Text("Couleurs : ${card.colors} • Rareté : ${card.rarity}")
@@ -1020,6 +1029,7 @@ private fun summarizeAbilitiesFr(card: CardEntity): String {
         "haste" to "Célérité",
         "célérité" to "Célérité",
         "deathtouch" to "Contact mortel",
+        "contact mortel" to "Contact mortel",
         "hexproof" to "Défense talismanique",
         "defender" to "Défenseur",
         "first strike" to "Initiative",
@@ -1046,11 +1056,23 @@ fun StatsAndCsvTab(
     cards: List<CardEntity>,
     decks: List<DeckEntity>,
     deckCards: List<DeckCardEntity>,
-    onExportCsv: () -> Unit
+    onExportCsv: (String, List<CardEntity>) -> Unit
 ) {
     val totalCount = cards.sumOf { it.quantity }
     val totalValue = cards.sumOf { it.priceEur * it.quantity }
     val cardById = remember(cards) { cards.associateBy { it.id } }
+
+    var selectedExportDeckId by remember { mutableStateOf<Long?>(null) }
+    var exportMenuExpanded by remember { mutableStateOf(false) }
+
+    val exportLabel = decks.firstOrNull { it.id == selectedExportDeckId }?.name ?: "Ma collection"
+    val exportCards = if (selectedExportDeckId == null) {
+        cards
+    } else {
+        deckCards.filter { it.deckId == selectedExportDeckId }.mapNotNull { dc ->
+            cardById[dc.cardId]?.copy(quantity = dc.quantity)
+        }
+    }
 
     val byType = cards.groupBy { it.mainType }
         .mapValues { entry -> entry.value.sumOf { it.quantity } }
@@ -1096,14 +1118,48 @@ fun StatsAndCsvTab(
         }
 
         item {
+            Text("Export CSV", style = MaterialTheme.typography.titleLarge)
+            Spacer(modifier = Modifier.height(6.dp))
+            Box {
+                OutlinedButton(
+                    onClick = { exportMenuExpanded = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Folder, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Dossier à exporter : $exportLabel")
+                }
+                DropdownMenu(
+                    expanded = exportMenuExpanded,
+                    onDismissRequest = { exportMenuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Ma collection") },
+                        onClick = {
+                            selectedExportDeckId = null
+                            exportMenuExpanded = false
+                        }
+                    )
+                    decks.forEach { deck ->
+                        DropdownMenuItem(
+                            text = { Text(deck.name) },
+                            onClick = {
+                                selectedExportDeckId = deck.id
+                                exportMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             Button(
-                onClick = onExportCsv,
+                onClick = { onExportCsv(exportLabel, exportCards) },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = cards.isNotEmpty()
+                enabled = exportCards.isNotEmpty()
             ) {
                 Icon(Icons.Default.Share, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Exporter / Partager le CSV")
+                Text("Exporter / Partager le CSV ($exportLabel)")
             }
         }
     }
@@ -1113,7 +1169,7 @@ private fun formatEur(value: Double): String {
     return String.format(Locale.FRANCE, "%.2f EUR", value)
 }
 
-private fun shareCsv(context: Context, cards: List<CardEntity>) {
+private fun shareCsv(context: Context, label: String, cards: List<CardEntity>) {
     val header = "Nom;Quantite;Couleurs;CoutMana;CMC;TypePrincipal;LigneType;Rarete;Extension;Numero;ForceEndurance;PrixEUR\n"
     val body = cards.joinToString("\n") { c ->
         listOf(
@@ -1133,8 +1189,8 @@ private fun shareCsv(context: Context, cards: List<CardEntity>) {
     }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/csv"
-        putExtra(Intent.EXTRA_SUBJECT, "Ma Collection MTG (CSV)")
+        putExtra(Intent.EXTRA_SUBJECT, "Collection MTG - $label (CSV)")
         putExtra(Intent.EXTRA_TEXT, header + body)
     }
-    context.startActivity(Intent.createChooser(intent, "Exporter la collection CSV"))
+    context.startActivity(Intent.createChooser(intent, "Exporter $label (CSV)"))
 }
