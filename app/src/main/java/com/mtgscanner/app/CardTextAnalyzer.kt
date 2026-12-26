@@ -17,6 +17,13 @@ import java.io.ByteArrayOutputStream
 import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicBoolean
 
+object ScanBandConfig {
+    const val LEFT_RATIO = 0.08f
+    const val WIDTH_RATIO = 0.84f
+    const val TOP_RATIO = 0.22f
+    const val HEIGHT_RATIO = 0.20f
+}
+
 class CardTextAnalyzer(
     private val isEnabled: () -> Boolean,
     private val cooldownMs: Long = 5000L,
@@ -47,14 +54,14 @@ class CardTextAnalyzer(
         }
 
         lastAnalysisTime = now
-        val rotation = imageProxy.imageInfo.rotationDegrees
+        val sensorRotation = imageProxy.imageInfo.rotationDegrees.toFloat()
 
-        val cropResult = cropAndRotateFrame(imageProxy)
+        val cropResult = cropAlignedBand(imageProxy, sensorRotation)
         val bitmapToProcess = cropResult.bitmap
         val inputImage = if (bitmapToProcess != null) {
             InputImage.fromBitmap(bitmapToProcess, 0)
         } else {
-            InputImage.fromMediaImage(mediaImage, rotation)
+            InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
         }
 
         onRotationStatus(cropResult.rotationApplied)
@@ -77,7 +84,7 @@ class CardTextAnalyzer(
 
     private data class CropResult(val bitmap: Bitmap?, val rotationApplied: Boolean)
 
-    private fun cropAndRotateFrame(imageProxy: ImageProxy): CropResult {
+    private fun cropAlignedBand(imageProxy: ImageProxy, sensorRotation: Float): CropResult {
         return try {
             val yuv = imageProxyToNv21(imageProxy) ?: return CropResult(null, false)
             val image = YuvImage(yuv, ImageFormat.NV21, imageProxy.width, imageProxy.height, null)
@@ -88,7 +95,9 @@ class CardTextAnalyzer(
             val fullBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: return CropResult(null, false)
 
-            val matrix = Matrix().apply { postRotate(rotationCompensationDeg) }
+            // Applique l'orientation capteur puis la compensation -90° demandée
+            val totalRotation = (sensorRotation + rotationCompensationDeg) % 360f
+            val matrix = Matrix().apply { postRotate(totalRotation) }
             val rotatedBitmap = Bitmap.createBitmap(
                 fullBitmap,
                 0,
@@ -102,15 +111,26 @@ class CardTextAnalyzer(
                 fullBitmap.recycle()
             }
 
-            // Zone large (moitié supérieure) pour tolérer un cadrage approximatif
-            val width = rotatedBitmap.width
-            val height = (rotatedBitmap.height * 0.55f).toInt().coerceAtLeast(1)
-            val cropped = Bitmap.createBitmap(rotatedBitmap, 0, 0, width, height)
-            if (cropped != rotatedBitmap) {
+            val left = (rotatedBitmap.width * ScanBandConfig.LEFT_RATIO).toInt().coerceAtLeast(0)
+            val top = (rotatedBitmap.height * ScanBandConfig.TOP_RATIO).toInt().coerceAtLeast(0)
+            val width = (rotatedBitmap.width * ScanBandConfig.WIDTH_RATIO)
+                .toInt()
+                .coerceAtMost(rotatedBitmap.width - left)
+            val height = (rotatedBitmap.height * ScanBandConfig.HEIGHT_RATIO)
+                .toInt()
+                .coerceAtMost(rotatedBitmap.height - top)
+
+            if (width <= 10 || height <= 10) {
+                rotatedBitmap.recycle()
+                return CropResult(null, false)
+            }
+
+            val bandBitmap = Bitmap.createBitmap(rotatedBitmap, left, top, width, height)
+            if (bandBitmap != rotatedBitmap) {
                 rotatedBitmap.recycle()
             }
 
-            CropResult(cropped, true)
+            CropResult(bandBitmap, true)
         } catch (_: Exception) {
             CropResult(null, false)
         }
