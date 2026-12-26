@@ -86,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -279,7 +280,7 @@ private fun CardArtwork(
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(imageUrl)
-                .addHeader("User-Agent", "MTGScannerNative/2.1")
+                .addHeader("User-Agent", "MTGScannerNative/2.2")
                 .crossfade(true)
                 .build(),
             contentDescription = contentDescription,
@@ -369,6 +370,7 @@ fun ScannerTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(220.dp)
+                .clipToBounds()
                 .background(Color.Black)
         ) {
             val boxWidth = maxWidth
@@ -377,7 +379,9 @@ fun ScannerTab(
             if (hasCameraPermission) {
                 AndroidView(
                     factory = { ctx ->
-                        val previewView = PreviewView(ctx)
+                        val previewView = PreviewView(ctx).apply {
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
+                        }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
                             val cameraProvider = cameraProviderFuture.get()
@@ -404,7 +408,6 @@ fun ScannerTab(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Bandeau guide aligné avec ScanBandConfig
                 Surface(
                     modifier = Modifier
                         .offset(
@@ -432,7 +435,12 @@ fun ScannerTab(
             }
         }
 
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(12.dp)
+        ) {
             if (!rotationSupported) {
                 Text(
                     text = "Rotation logicielle indisponible : guide pivoté, penche la carte selon le bandeau.",
@@ -1181,7 +1189,7 @@ fun StatsAndCsvTab(
 }
 
 private fun formatEur(value: Double): String {
-    return String.format(Locale.FRANCE, "%.2f EUR", value)
+    return if (value <= 0.0) "Prix indisponible" else String.format(Locale.FRANCE, "%.2f EUR", value)
 }
 
 private fun shareCsv(context: Context, label: String, cards: List<CardEntity>) {
