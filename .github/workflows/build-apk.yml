@@ -25,6 +25,43 @@ jobs:
           unzip -q gradle.zip -d /opt/gradle
           echo "/opt/gradle/gradle-8.7/bin" >> $GITHUB_PATH
 
+      - name: Generate Android mipmap icons
+        run: |
+          SRC="app/src/main/res/drawable/app_icon.png"
+          if [ ! -f "$SRC" ]; then
+            echo "Fichier introuvable : $SRC"
+            find app/src/main/res -maxdepth 3 -type f
+            exit 1
+          fi
+
+          sudo apt-get update -y && sudo apt-get install -y imagemagick python3-pil || true
+          TOOL=""
+          if command -v magick >/dev/null 2>&1; then
+            TOOL="magick"
+          elif command -v convert >/dev/null 2>&1; then
+            TOOL="convert"
+          fi
+
+          for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            density="${pair%%:*}"
+            size="${pair##*:}"
+            DIR="app/src/main/res/mipmap-${density}"
+            mkdir -p "$DIR"
+            if [ -n "$TOOL" ]; then
+              $TOOL "$SRC" -resize "${size}x${size}!" "$DIR/ic_launcher.png"
+              $TOOL "$SRC" -resize "${size}x${size}!" "$DIR/ic_launcher_round.png"
+            else
+              python3 - "$SRC" "$DIR" "$size" <<'PY'
+import sys
+from PIL import Image
+src, out_dir, size = sys.argv[1], sys.argv[2], int(sys.argv[3])
+img = Image.open(src).convert("RGBA").resize((size, size))
+img.save(f"{out_dir}/ic_launcher.png")
+img.save(f"{out_dir}/ic_launcher_round.png")
+PY
+            fi
+          done
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
