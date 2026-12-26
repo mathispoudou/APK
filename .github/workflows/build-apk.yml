@@ -25,7 +25,7 @@ jobs:
           unzip -q gradle.zip -d /opt/gradle
           echo "/opt/gradle/gradle-8.7/bin" >> $GITHUB_PATH
 
-      - name: Generate Android mipmap icons
+      - name: Verify icon source
         run: |
           SRC="app/src/main/res/drawable/app_icon.png"
           if [ ! -f "$SRC" ]; then
@@ -34,7 +34,14 @@ jobs:
             exit 1
           fi
 
-          sudo apt-get update -y && sudo apt-get install -y imagemagick python3-pil || true
+      - name: Install image tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y imagemagick python3-pil || true
+
+      - name: Generate Android mipmap icons
+        run: |
+          SRC="app/src/main/res/drawable/app_icon.png"
           TOOL=""
           if command -v magick >/dev/null 2>&1; then
             TOOL="magick"
@@ -48,17 +55,10 @@ jobs:
             DIR="app/src/main/res/mipmap-${density}"
             mkdir -p "$DIR"
             if [ -n "$TOOL" ]; then
-              $TOOL "$SRC" -resize "${size}x${size}!" "$DIR/ic_launcher.png"
-              $TOOL "$SRC" -resize "${size}x${size}!" "$DIR/ic_launcher_round.png"
+              "$TOOL" "$SRC" -resize "${size}x${size}!" "$DIR/ic_launcher.png"
+              "$TOOL" "$SRC" -resize "${size}x${size}!" "$DIR/ic_launcher_round.png"
             else
-              python3 - "$SRC" "$DIR" "$size" <<'PY'
-import sys
-from PIL import Image
-src, out_dir, size = sys.argv[1], sys.argv[2], int(sys.argv[3])
-img = Image.open(src).convert("RGBA").resize((size, size))
-img.save(f"{out_dir}/ic_launcher.png")
-img.save(f"{out_dir}/ic_launcher_round.png")
-PY
+              python3 -c "import sys; from PIL import Image; p, d, s = sys.argv[1], sys.argv[2], int(sys.argv[3]); im = Image.open(p).convert('RGBA').resize((s, s)); im.save(f'{d}/ic_launcher.png'); im.save(f'{d}/ic_launcher_round.png')" "$SRC" "$DIR" "$size"
             fi
           done
 
