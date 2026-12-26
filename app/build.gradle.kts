@@ -10,10 +10,10 @@ android {
 
     defaultConfig {
         applicationId = "com.mtgscanner.app"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "2.0"
     }
 
     buildTypes {
@@ -57,18 +57,22 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    // CameraX (flux caméra fluide)
+    // CameraX
     val cameraxVersion = "1.3.4"
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
 
-    // Room (base de données SQLite locale persistante)
+    // ML Kit Text Recognition
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+
+    // Coil (affichage des visuels de cartes)
+    implementation("io.coil-kt:coil-compose:2.6.0")
+
+    // Room + KSP
     val roomVersion = "2.6.1"
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
-    // ML Kit Text Recognition (latin embarqué)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
 }
