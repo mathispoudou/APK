@@ -18,10 +18,10 @@ import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicBoolean
 
 object ScanBandConfig {
-    const val LEFT_RATIO = 0.08f
-    const val WIDTH_RATIO = 0.84f
-    const val TOP_RATIO = 0.22f
-    const val HEIGHT_RATIO = 0.20f
+    const val LEFT_RATIO = 0.06f
+    const val WIDTH_RATIO = 0.88f
+    const val TOP_RATIO = 0.38f
+    const val HEIGHT_RATIO = 0.24f
 }
 
 class CardTextAnalyzer(
@@ -95,8 +95,7 @@ class CardTextAnalyzer(
             val fullBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: return CropResult(null, false)
 
-            // Applique l'orientation capteur puis la compensation -90° demandée
-            val totalRotation = (sensorRotation + rotationCompensationDeg) % 360f
+            val totalRotation = ((sensorRotation + rotationCompensationDeg) % 360f + 360f) % 360f
             val matrix = Matrix().apply { postRotate(totalRotation) }
             val rotatedBitmap = Bitmap.createBitmap(
                 fullBitmap,
