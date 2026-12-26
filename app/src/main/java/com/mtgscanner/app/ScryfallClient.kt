@@ -13,11 +13,9 @@ object ScryfallClient {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
 
-        // 1. Priorité au français (lang:fr)
         val frResults = fetchFromScryfall("$trimmed lang:fr")
         if (frResults.isNotEmpty()) return@withContext frResults
 
-        // 2. Repli en anglais si la carte n'existe pas en VF
         fetchFromScryfall(trimmed)
     }
 
@@ -29,7 +27,7 @@ object ScryfallClient {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "MTGScannerNative/1.1")
+                setRequestProperty("User-Agent", "MTGScannerNative/2.0")
                 setRequestProperty("Accept", "application/json")
             }
 
@@ -45,18 +43,23 @@ object ScryfallClient {
             val data = root.optJSONArray("data") ?: return emptyList()
             val list = mutableListOf<CardEntity>()
 
+            val now = System.currentTimeMillis()
             val limit = minOf(data.length(), 15)
             for (i in 0 until limit) {
                 val obj = data.getJSONObject(i)
                 val id = obj.optString("id")
-                val printedName = obj.optString("printed_name").ifBlank { obj.optString("name") }
-                val manaCost = obj.optString("mana_cost", "")
+                val printedName = cleanJsonString(obj.optString("printed_name"))
+                    .ifBlank { cleanJsonString(obj.optString("name")) }
+                val manaCost = cleanJsonString(obj.optString("mana_cost"))
                 val cmc = obj.optDouble("cmc", 0.0)
-                val typeLine = obj.optString("printed_type_line").ifBlank { obj.optString("type_line") }
-                val rarity = obj.optString("rarity", "common")
-                val setCode = obj.optString("set", "").uppercase()
-                val collectorNumber = obj.optString("collector_number", "")
-                val oracleText = obj.optString("printed_text").ifBlank { obj.optString("oracle_text") }
+                val englishTypeLine = cleanJsonString(obj.optString("type_line"))
+                val typeLine = cleanJsonString(obj.optString("printed_type_line"))
+                    .ifBlank { englishTypeLine }
+                val rarity = cleanJsonString(obj.optString("rarity")).ifBlank { "common" }
+                val setCode = cleanJsonString(obj.optString("set")).uppercase()
+                val collectorNumber = cleanJsonString(obj.optString("collector_number"))
+                val oracleText = cleanJsonString(obj.optString("printed_text"))
+                    .ifBlank { cleanJsonString(obj.optString("oracle_text")) }
 
                 val colorsArr = obj.optJSONArray("colors")
                 val colors = if (colorsArr != null && colorsArr.length() > 0) {
@@ -65,19 +68,17 @@ object ScryfallClient {
                     "C"
                 }
 
-                val power = obj.optString("power", "")
-                val toughness = obj.optString("toughness", "")
-                val loyalty = obj.optString("loyalty", "")
+                val power = cleanJsonString(obj.optString("power"))
+                val toughness = cleanJsonString(obj.optString("toughness"))
+                val loyalty = cleanJsonString(obj.optString("loyalty"))
                 val pt = when {
                     power.isNotBlank() && toughness.isNotBlank() -> "$power/$toughness"
                     loyalty.isNotBlank() -> "Loyauté $loyalty"
                     else -> ""
                 }
 
-                val pricesObj = obj.optJSONObject("prices")
-                val priceEur = pricesObj?.optString("eur")?.toDoubleOrNull()
-                    ?: pricesObj?.optString("eur_foil")?.toDoubleOrNull()
-                    ?: 0.0
+                val imageUrl = extractImageUrl(obj)
+                val priceEur = extractPriceEur(obj.optJSONObject("prices"))
 
                 list.add(
                     CardEntity(
@@ -87,13 +88,15 @@ object ScryfallClient {
                         cmc = cmc,
                         colors = colors,
                         typeLine = typeLine,
-                        mainType = extractMainType(obj.optString("type_line")),
+                        mainType = extractMainType(englishTypeLine),
                         rarity = rarity,
                         setCode = setCode,
                         collectorNumber = collectorNumber,
                         powerToughness = pt,
                         oracleText = oracleText,
                         priceEur = priceEur,
+                        imageUrl = imageUrl,
+                        addedAt = now + i,
                         quantity = 1
                     )
                 )
@@ -102,6 +105,43 @@ object ScryfallClient {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun cleanJsonString(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.equals("null", ignoreCase = true)) "" else trimmed
+    }
+
+    private fun extractImageUrl(obj: JSONObject): String {
+        val directUris = obj.optJSONObject("image_uris")
+        val direct = cleanJsonString(directUris?.optString("normal").orEmpty())
+            .ifBlank { cleanJsonString(directUris?.optString("large").orEmpty()) }
+        if (direct.isNotBlank()) return direct
+
+        val faces = obj.optJSONArray("card_faces")
+        if (faces != null && faces.length() > 0) {
+            val faceUris = faces.getJSONObject(0).optJSONObject("image_uris")
+            return cleanJsonString(faceUris?.optString("normal").orEmpty())
+                .ifBlank { cleanJsonString(faceUris?.optString("large").orEmpty()) }
+        }
+        return ""
+    }
+
+    private fun extractPriceEur(pricesObj: JSONObject?): Double {
+        if (pricesObj == null) return 0.0
+        val eur = cleanJsonString(pricesObj.optString("eur")).replace(",", ".").toDoubleOrNull()
+        if (eur != null && eur > 0.0) return eur
+
+        val eurFoil = cleanJsonString(pricesObj.optString("eur_foil")).replace(",", ".").toDoubleOrNull()
+        if (eurFoil != null && eurFoil > 0.0) return eurFoil
+
+        val usd = cleanJsonString(pricesObj.optString("usd")).replace(",", ".").toDoubleOrNull()
+        if (usd != null && usd > 0.0) return usd * 0.92
+
+        val usdFoil = cleanJsonString(pricesObj.optString("usd_foil")).replace(",", ".").toDoubleOrNull()
+        if (usdFoil != null && usdFoil > 0.0) return usdFoil * 0.92
+
+        return 0.0
     }
 
     private fun extractMainType(englishTypeLine: String): String {
